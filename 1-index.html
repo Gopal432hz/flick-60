@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flick 60</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1220;color:#e8f1ff;font-family:system-ui,sans-serif;text-align:center;user-select:none}
+#hud{display:flex;justify-content:space-between;align-items:center;padding:10px 20px;font-size:22px}
+#arena{position:relative;width:min(96vw,1000px);height:min(70vh,560px);margin:0 auto;background:#111a2e;border:2px solid #2b3d66;border-radius:12px;overflow:hidden;cursor:crosshair}
+.t{position:absolute;border-radius:50%;background:radial-gradient(circle,#fff 0 18%,#2bb7ff 19% 45%,#0b66c2 46%);box-shadow:0 0 14px #2bb7ff}
+.screen{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#0b1220ee;z-index:5}
+button{font-size:22px;padding:12px 28px;border:0;border-radius:8px;background:#2bb7ff;color:#05101f;cursor:pointer}
+button.alt{background:#ffb02b}
+button.small{font-size:16px;padding:6px 14px;background:#2b3d66;color:#e8f1ff}
+table{border-collapse:collapse;margin:6px auto}td,th{padding:3px 14px;border-bottom:1px solid #2b3d66}
+.hide{display:none}
+#lbStart.big,#lbStart.big table{font-size:28px}
+#call{position:absolute;top:0;left:0;right:0;height:22%;display:flex;align-items:center;justify-content:center;font-size:clamp(28px,6vw,56px);font-weight:700;color:#ffb02b;letter-spacing:3px}
+#zones{position:absolute;left:3%;right:3%;top:25%;bottom:4%;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,1fr);gap:10px}
+.z{border:2px solid #2b3d66;border-radius:10px;background:#16233f;color:#9fb4de;font-size:clamp(18px,3vw,30px);display:flex;align-items:center;justify-content:center;font-weight:600}
+.z.ok{background:#1d7a46;color:#fff}.z.bad{background:#8a2231;color:#fff}
+#bar{position:absolute;left:0;bottom:0;height:6px;background:#ffb02b;width:0}
+</style></head><body>
+<div id="hud"><span>Time <b id="time">60</b></span><span id="title" style="font-weight:700">FLICK 60</span><span>Score <b id="score">0</b></span><span>Accuracy <b id="acc">100%</b></span><button id="snd" class="small">Sound: off</button></div>
+<div id="arena">
+ <div id="call" class="hide"></div><div id="zones" class="hide"></div><div id="bar"></div>
+ <div id="start" class="screen"><h2 style="margin:0">Choose a mode</h2>
+  <button id="go">Flick 60</button><small>Click the targets as fast as you can</small>
+  <button id="go2" class="alt">Callout Rush</button><small>Click the zone named in the call, within 2 seconds</small>
+  <small>Enter starts Flick 60. L shows a big leaderboard.</small><div id="lbStart"></div></div>
+ <div id="end" class="screen hide"><h2 id="final" style="margin:0"></h2><div id="stats"></div><input id="name" maxlength="12" placeholder="Your name" style="font-size:20px;padding:8px;border-radius:6px;border:0;text-align:center"><button id="save">Save score</button><div id="lbEnd"></div></div>
+</div>
+<script>
+(function(){
+const DUR=Math.max(5,parseInt(new URLSearchParams(location.search).get('t'))||60), WINDOW=2000;
+const ZONES=['MID','DOCK','VAULT','RIDGE','CELLAR','TOWER'];
+const $=id=>document.getElementById(id), arena=$('arena');
+const NAMES={flick:'FLICK 60',callout:'CALLOUT RUSH'};
+let mode='flick',score,hits,misses,times,left,spawnAt,timer,callTimer,barAnim,active=false,cur=null,callZone=null,soundOn=false,ctx=null;
+const key=m=>'flick60.scores.'+m;
+function beep(f,d,type){if(!soundOn)return;try{ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();const o=ctx.createOscillator(),g=ctx.createGain();o.type=type||'sine';o.frequency.value=f;g.gain.value=0.08;o.connect(g);g.connect(ctx.destination);o.start();o.stop(ctx.currentTime+d)}catch(e){}}
+const sHit=()=>beep(880,0.07),sMiss=()=>beep(180,0.15,'square'),sEnd=()=>{beep(520,0.15);setTimeout(()=>beep(780,0.25),160)};
+$('snd').onclick=e=>{e.stopPropagation();soundOn=!soundOn;$('snd').textContent='Sound: '+(soundOn?'on':'off');if(soundOn)beep(660,0.08)};
+function board(el,m){const s=JSON.parse(localStorage.getItem(key(m))||'[]').slice(0,8);
+ el.innerHTML='<h3 style="margin:4px">Top scores: '+NAMES[m]+'</h3>'+(s.length?'<table>'+s.map((r,i)=>`<tr><td>${i+1}</td><td>${String(r.n).replace(/[<>&]/g,'')}</td><td>${r.s}</td><td>${r.r} ms</td></tr>`).join('')+'</table>':'<p style="margin:2px">No scores yet</p>');}
+function boards(el){el.innerHTML='';for(const m of['flick','callout']){const d=document.createElement('div');board(d,m);el.appendChild(d)}}
+function clearField(){if(cur){cur.remove();cur=null}clearTimeout(callTimer);$('call').classList.add('hide');$('zones').classList.add('hide');$('bar').style.width='0'}
+function reset(){active=false;clearInterval(timer);clearField();$('end').classList.add('hide');$('start').classList.remove('hide');boards($('lbStart'));
+ $('title').textContent='FLICK 60';$('time').textContent=DUR;$('score').textContent=0;$('acc').textContent='100%';}
+function ui(){$('score').textContent=score;const tot=hits+misses;$('acc').textContent=(tot?Math.round(hits/tot*100):100)+'%';}
+function spawn(){if(cur)cur.remove();const size=Math.max(34,70-Math.floor(score/400)*4);
+ const t=document.createElement('div');t.className='t';t.style.width=t.style.height=size+'px';
+ t.style.left=Math.random()*(arena.clientWidth-size)+'px';t.style.top=Math.random()*(arena.clientHeight-size)+'px';
+ t.addEventListener('pointerdown',e=>{e.stopPropagation();if(!active)return;const rt=performance.now()-spawnAt;times.push(rt);hits++;score+=Math.max(10,Math.round(1000-rt));sHit();ui();spawn();});
+ arena.appendChild(t);cur=t;spawnAt=performance.now();}
+function buildZones(){const z=$('zones');z.innerHTML='';ZONES.forEach(n=>{const d=document.createElement('div');d.className='z';d.textContent=n;d.dataset.z=n;
+ d.addEventListener('pointerdown',e=>{e.stopPropagation();answer(n,d)});z.appendChild(d)});}
+function nextCall(){clearTimeout(callTimer);let n;do{n=ZONES[Math.floor(Math.random()*ZONES.length)]}while(n===callZone);callZone=n;
+ $('call').textContent='CALL: '+n;spawnAt=performance.now();
+ const b=$('bar');b.style.transition='none';b.style.width='100%';void b.offsetWidth;b.style.transition='width '+WINDOW+'ms linear';b.style.width='0';
+ callTimer=setTimeout(()=>{if(active){misses++;score=Math.max(0,score-50);sMiss();ui();nextCall()}},WINDOW);}
+function answer(n,el){if(!active)return;const rt=performance.now()-spawnAt;
+ if(n===callZone){times.push(rt);hits++;score+=Math.max(100,Math.round(1000*(1-rt/WINDOW))+100);sHit();el.classList.add('ok')}
+ else{misses++;score=Math.max(0,score-50);sMiss();el.classList.add('bad')}
+ setTimeout(()=>el.classList.remove('ok','bad'),160);ui();nextCall();}
+arena.addEventListener('pointerdown',()=>{if(active&&mode==='flick'){misses++;score=Math.max(0,score-50);sMiss();ui();}});
+function start(m){mode=m;score=hits=misses=0;times=[];left=DUR;active=true;callZone=null;$('start').classList.add('hide');$('end').classList.add('hide');
+ $('title').textContent=NAMES[m];ui();$('time').textContent=left;
+ if(m==='flick'){spawn()}else{buildZones();$('call').classList.remove('hide');$('zones').classList.remove('hide');nextCall()}
+ clearInterval(timer);timer=setInterval(()=>{left--;$('time').textContent=left;if(left<=0)finish();},1000);}
+function finish(){active=false;clearInterval(timer);clearField();sEnd();
+ const avg=times.length?Math.round(times.reduce((a,b)=>a+b,0)/times.length):0;$('end').dataset.avg=avg;
+ $('final').textContent=NAMES[mode]+': score '+score;$('stats').textContent=`Hits ${hits} | Misses ${misses} | Avg reaction ${avg} ms`;
+ $('name').value='';board($('lbEnd'),mode);$('end').classList.remove('hide');}
+$('go').onclick=()=>start('flick');$('go2').onclick=()=>start('callout');
+$('save').onclick=()=>{const k=key(mode);const s=JSON.parse(localStorage.getItem(k)||'[]');
+ s.push({n:$('name').value||'Player',s:score,r:+$('end').dataset.avg});s.sort((a,b)=>b.s-a.s);localStorage.setItem(k,JSON.stringify(s.slice(0,50)));reset();};
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!active)reset();
+ if(e.key==='Enter'&&!active&&!$('start').classList.contains('hide'))start('flick');
+ if((e.key==='l'||e.key==='L')&&!active&&document.activeElement!==$('name')){$('lbStart').classList.toggle('big');}
+});
+reset();
+window.__flick={zones:()=>callZone};
+})();
+</script></body></html>
